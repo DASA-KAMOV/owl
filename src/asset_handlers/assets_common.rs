@@ -3,6 +3,7 @@
 use rayon::prelude::*;
 
 pub const ASSET_HEADER_SIZE: usize = 0x14;
+pub const PLANE_HEADER_SIZE: usize = 0x0C;
 pub const MAX_WAVEFORM_POINTS: usize = 4096;
 
 pub struct AssetHeader {
@@ -11,6 +12,31 @@ pub struct AssetHeader {
     pub asset_size: usize,
     pub asset_type: AssetType,
     pub asset_extra_data_size: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct PlaneHeader {
+    pub magic: u16,
+    pub width: u16,
+    pub height: u16,
+    pub colour_count: u16,
+    pub unknown_08: u16,
+    pub unknown_0a: u16,
+}
+
+pub fn parse_plane_header(plane: &[u8]) -> Option<PlaneHeader> {
+    if plane.len() < PLANE_HEADER_SIZE {
+        return None;
+    }
+
+    Some(PlaneHeader {
+        magic: u16::from_le_bytes([plane[0], plane[1]]),
+        width: u16::from_le_bytes([plane[2], plane[3]]),
+        height: u16::from_le_bytes([plane[4], plane[5]]),
+        colour_count: u16::from_le_bytes([plane[6], plane[7]]),
+        unknown_08: u16::from_le_bytes([plane[8], plane[9]]),
+        unknown_0a: u16::from_le_bytes([plane[10], plane[11]]),
+    })
 }
 
 #[derive(PartialEq, Eq, Hash, Copy, Clone)]
@@ -144,7 +170,7 @@ impl AssetType {
             AssetType::Atx => crate::gui_common::ICON_FILM,
             AssetType::Audio => crate::gui_common::ICON_MUSIC,
             AssetType::Bbx => crate::gui_common::ICON_UNKNOWN,
-            AssetType::Bmp => crate::gui_common::ICON_IMAGE_2,
+            AssetType::Bmp => crate::gui_common::ICON_IMAGE_3,
             AssetType::Col => crate::gui_common::ICON_UNKNOWN,
             AssetType::Dat => crate::gui_common::ICON_SCROLL,
             AssetType::Feb => crate::gui_common::ICON_UNKNOWN,
@@ -216,13 +242,11 @@ impl AssetType {
 }
 
 pub trait AssetHandler {
-    fn update(&mut self, ctx: &egui::Context);
-    fn display_right_panel(&mut self, ui: &mut egui::Ui);
-    fn display_centre_panel(&mut self, ui: &mut egui::Ui);
-    fn data_view_dirty(&self) -> bool {
+    fn update(&mut self, _ctx: &egui::Context) -> bool {
         false
     }
-    fn clear_data_view_dirty(&mut self) {}
+    fn display_right_panel(&mut self, ui: &mut egui::Ui);
+    fn display_centre_panel(&mut self, ui: &mut egui::Ui);
 }
 
 #[inline]
