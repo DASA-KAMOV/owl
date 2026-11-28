@@ -14,13 +14,9 @@ pub struct PALHandler {
     file: std::rc::Rc<std::cell::RefCell<crate::PsyFile>>,
     offset: usize,
     length: usize,
-    scale: f32,
-    texture_handle: std::cell::RefCell<Option<egui::TextureHandle>>,
-    decoded_image: std::cell::RefCell<Option<ColorImage>>,
-    preview_texture_handle: std::cell::RefCell<Option<egui::TextureHandle>>,
-    preview_image: std::cell::RefCell<Option<ColorImage>>,
-    palette: std::cell::RefCell<Vec<PaletteEntry>>,
-    data_view_dirty: std::cell::Cell<bool>,
+    texture_handle: Option<egui::TextureHandle>,
+    palette: Vec<PaletteEntry>,
+    data_view_dirty: bool,
 }
 
 impl PALHandler {
@@ -29,34 +25,29 @@ impl PALHandler {
         offset: usize,
         length: usize,
     ) -> Self {
-        let handler = Self {
+        let mut handler = Self {
             file,
             offset,
             length,
-            scale: 1.0,
-            texture_handle: std::cell::RefCell::new(None),
-            decoded_image: std::cell::RefCell::new(None),
-            preview_texture_handle: std::cell::RefCell::new(None),
-            preview_image: std::cell::RefCell::new(None),
-            palette: std::cell::RefCell::new(Vec::new()),
-            data_view_dirty: std::cell::Cell::new(false),
+            texture_handle: None,
+            palette: Vec::new(),
+            data_view_dirty: false,
         };
         handler.reload_palette();
         handler
     }
 
-    fn reload_palette(&self) {
-        let buffer = self.file.borrow().buffer.clone();
-        let start = self.offset.min(buffer.len());
-        let end = (self.offset + self.length).min(buffer.len());
-        let slice = &buffer[start..end];
-
+    fn reload_palette(&mut self) {
+        let file = self.file.borrow();
+        let slice = &file.buffer[self.offset.min(file.buffer.len())
+            ..self
+                .offset
+                .saturating_add(self.length)
+                .min(file.buffer.len())];
         let mut palette = Vec::new();
         if slice.len() >= 5 {
-            // Some files have non-palette 01 00 patterns before the real palette header.
-            // Validate each candidate header before accepting it.
-            let mut palette_base = None;
-            for rel_pos in 0..=slice.len().saturating_sub(2) {
+            // Some files have 01 00 before the real palette header.
+            for rel_pos in 0..=slice.len() - 2 {
                 if slice[rel_pos] != 1 || slice[rel_pos + 1] != 0 {
                     continue;
                 }
@@ -66,153 +57,107 @@ impl PALHandler {
                     continue;
                 }
 
-                // The palette count is stored as an 8-bit value. A zero value means the
-                // real count is encoded as a 16-bit little-endian word immediately after it.
+                // Colour count is an 8-bit value, unless it is zero, in which case it's a 16-bit value.
                 let size_check = data[2];
-                let (num_colors, colors_offset) = if size_check == 0 {
-                    let num = data
-                        .get(3..5)
-                        .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
-                        .unwrap_or(0);
-                    (num, 5usize)
+                let (num_colours, colours_offset) = if size_check == 0 {
+                    (u16::from_le_bytes([data[3], data[4]]) as usize, 0x5)
                 } else {
-                    let num = size_check as usize;
-                    (num, 4usize)
+                    (size_check as usize, 0x4)
                 };
 
-                if num_colors == 0 {
-                    continue;
-                }
-
-                let required_len = colors_offset + num_colors * 3;
-                if required_len > data.len() {
-                    continue;
-                }
-
-                palette_base = Some(start + rel_pos);
-                break;
-            }
-
-            if let Some(palette_base) = palette_base {
-                let data = &buffer[palette_base..end];
-                let size_check = data.get(2).copied().unwrap_or(0);
-                let (num_colors, colors_offset) = if size_check == 0 {
-                    let num = data
-                        .get(3..5)
-                        .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
-                        .unwrap_or(0);
-                    (num, 5usize)
-                } else {
-                    let num = size_check as usize;
-                    (num, 4usize)
-                };
-
-                let max_colors = (data.len().saturating_sub(colors_offset)) / 3;
-                let count = num_colors.min(max_colors);
-                for index in 0..count {
-                    let byte_offset = palette_base + colors_offset + index * 3;
-                    let r = buffer.get(byte_offset).copied().unwrap_or(0);
-                    let g = buffer.get(byte_offset + 1).copied().unwrap_or(0);
-                    let b = buffer.get(byte_offset + 2).copied().unwrap_or(0);
+                let header_offset = self.offset.min(file.buffer.len()) + rel_pos;
+                for index in 0..num_colours {
+                    let byte_offset = header_offset + colours_offset + index * 3;
                     palette.push(PaletteEntry {
                         offset: byte_offset,
-                        red: r,
-                        green: g,
-                        blue: b,
+                        red: file.buffer[byte_offset],
+                        green: file.buffer[byte_offset + 1],
+                        blue: file.buffer[byte_offset + 2],
                     });
                 }
+                break;
             }
         }
 
-        *self.palette.borrow_mut() = palette;
-        *self.decoded_image.borrow_mut() = None;
-        *self.texture_handle.borrow_mut() = None;
-        *self.preview_image.borrow_mut() = None;
-        *self.preview_texture_handle.borrow_mut() = None;
+        self.palette = palette;
+        self.texture_handle = None;
     }
 
     fn palette_to_color_image(&self) -> ColorImage {
-        let colors = self.palette.borrow();
-        if colors.is_empty() {
+        if self.palette.is_empty() {
             return crate::asset_handlers::assets_common::create_checkerboard_texture(32, 32, 6);
         }
 
-        let swatch_size = 20usize;
-        let width = colors.len() * swatch_size;
-        let height = swatch_size;
-        let mut pixels = vec![0u8; width * height * 4];
+        let swatch_size = 0x14;
+        let width = self.palette.len() * swatch_size;
+        let mut pixels = vec![egui::Color32::BLACK; width * swatch_size];
 
-        for (slot_index, entry) in colors.iter().enumerate() {
+        for (slot_index, entry) in self.palette.iter().enumerate() {
             let x_start = slot_index * swatch_size;
             let color = egui::Color32::from_rgb(entry.red, entry.green, entry.blue);
             for y in 0..swatch_size {
-                for x in 0..swatch_size {
-                    let idx = ((y * width) + (x_start + x)) * 4;
-                    pixels[idx] = color.r();
-                    pixels[idx + 1] = color.g();
-                    pixels[idx + 2] = color.b();
-                    pixels[idx + 3] = 255;
-                }
+                let start = y * width + x_start;
+                pixels[start..start + swatch_size].fill(color);
             }
         }
 
-        ColorImage::from_rgba_unmultiplied([width, height], &pixels)
+        ColorImage::new([width, swatch_size], pixels)
     }
 
-    fn ensure_texture(&self, ctx: &egui::Context) -> egui::TextureHandle {
-        if let Some(handle) = &*self.preview_texture_handle.borrow() {
+    fn ensure_texture(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
+        if let Some(handle) = &self.texture_handle {
             return handle.clone();
         }
 
-        let image = {
-            let cached = self.preview_image.borrow().clone();
-            if let Some(image) = cached {
-                image
-            } else {
-                let image = self.palette_to_color_image();
-                *self.preview_image.borrow_mut() = Some(image.clone());
-                image
-            }
-        };
-
         let key = format!("pal_preview_{:X}_{:X}", self.offset, self.length);
-        let handle = ctx.load_texture(key, image, egui::TextureOptions::NEAREST);
-        *self.preview_texture_handle.borrow_mut() = Some(handle.clone());
+        let handle = ctx.load_texture(
+            key,
+            self.palette_to_color_image(),
+            egui::TextureOptions::NEAREST,
+        );
+        self.texture_handle = Some(handle.clone());
         handle
     }
 }
 
 impl super::assets_common::AssetHandler for PALHandler {
-    fn update(&mut self, _ctx: &egui::Context) {}
+    fn update(&mut self, _ctx: &egui::Context) -> bool {
+        std::mem::take(&mut self.data_view_dirty)
+    }
+
     fn display_right_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("PAL Asset");
         ui.label("Palette assets define an ordered list of RGB colours. Owl displays the palette as a horizontal strip of swatches and lets each entry be edited in-place.");
     }
-    fn data_view_dirty(&self) -> bool {
-        self.data_view_dirty.get()
-    }
-
-    fn clear_data_view_dirty(&mut self) {
-        self.data_view_dirty.set(false);
-    }
 
     fn display_centre_panel(&mut self, ui: &mut egui::Ui) {
-        if self.palette.borrow().is_empty() {
-            self.reload_palette();
-        }
+        ui.add_space(5.0);
+        ui.horizontal(|ui| {
+            egui::Grid::new("pal_data_grid")
+                .num_columns(2)
+                .striped(true)
+                .min_col_width(150.0)
+                .show(ui, |ui| {
+                    ui.strong("PAL Asset Data");
+                    ui.end_row();
 
-        let preview_tex = self.ensure_texture(ui.ctx());
+                    ui.label("Number of Colours");
+                    ui.label(format!("{}", self.palette.len()));
+                    ui.end_row();
+                });
+        });
+        ui.separator();
+        ui.add_space(5.0);
+        let texture_handle = self.ensure_texture(ui.ctx());
 
         ui.add_space(5.0);
-        let max_width = ui
-            .available_width()
-            .min(preview_tex.size_vec2().x * self.scale);
-        let size = egui::vec2(max_width.max(32.0), preview_tex.size_vec2().y * self.scale);
+        let max_width = ui.available_width().min(texture_handle.size_vec2().x);
+        let size = egui::vec2(max_width.max(32.0), texture_handle.size_vec2().y);
         ui.horizontal_wrapped(|ui| {
             ui.set_max_width(ui.available_width());
             ui.add(
-                egui::Image::new(&preview_tex)
+                egui::Image::new(&texture_handle)
                     .maintain_aspect_ratio(false)
                     .fit_to_exact_size(size),
             );
@@ -233,8 +178,7 @@ impl super::assets_common::AssetHandler for PALHandler {
                     ui.strong("Colour");
                     ui.end_row();
 
-                    let mut palette = self.palette.borrow_mut();
-                    for entry in palette.iter_mut() {
+                    for entry in self.palette.iter_mut() {
                         let mut display_red = entry.red as i32;
                         let mut display_green = entry.green as i32;
                         let mut display_blue = entry.blue as i32;
@@ -242,39 +186,28 @@ impl super::assets_common::AssetHandler for PALHandler {
                         ui.label(format!("{:#X}", entry.offset));
 
                         let response = ui.add(egui::DragValue::new(&mut display_red).speed(1.0));
-                        display_red = display_red.clamp(0, 255);
+                        let mut color_changed = false;
                         if response.changed() {
-                            entry.red = display_red as u8;
-                            self.file.borrow_mut().buffer[entry.offset] = entry.red;
-                            *self.decoded_image.borrow_mut() = None;
-                            *self.texture_handle.borrow_mut() = None;
-                            *self.preview_image.borrow_mut() = None;
-                            *self.preview_texture_handle.borrow_mut() = None;
-                            self.data_view_dirty.set(true);
+                            entry.red = display_red.clamp(0, 255) as u8;
+                            color_changed = true;
                         }
 
                         let response = ui.add(egui::DragValue::new(&mut display_green).speed(1.0));
-                        display_green = display_green.clamp(0, 255);
                         if response.changed() {
-                            entry.green = display_green as u8;
-                            self.file.borrow_mut().buffer[entry.offset + 1] = entry.green;
-                            *self.decoded_image.borrow_mut() = None;
-                            *self.texture_handle.borrow_mut() = None;
-                            *self.preview_image.borrow_mut() = None;
-                            *self.preview_texture_handle.borrow_mut() = None;
-                            self.data_view_dirty.set(true);
+                            entry.green = display_green.clamp(0, 255) as u8;
+                            color_changed = true;
                         }
 
                         let response = ui.add(egui::DragValue::new(&mut display_blue).speed(1.0));
-                        display_blue = display_blue.clamp(0, 255);
                         if response.changed() {
-                            entry.blue = display_blue as u8;
-                            self.file.borrow_mut().buffer[entry.offset + 2] = entry.blue;
-                            *self.decoded_image.borrow_mut() = None;
-                            *self.texture_handle.borrow_mut() = None;
-                            *self.preview_image.borrow_mut() = None;
-                            *self.preview_texture_handle.borrow_mut() = None;
-                            self.data_view_dirty.set(true);
+                            entry.blue = display_blue.clamp(0, 255) as u8;
+                            color_changed = true;
+                        }
+                        if color_changed {
+                            self.file.borrow_mut().buffer[entry.offset..entry.offset + 3]
+                                .copy_from_slice(&[entry.red, entry.green, entry.blue]);
+                            self.texture_handle = None;
+                            self.data_view_dirty = true;
                         }
 
                         let color = egui::Color32::from_rgb(entry.red, entry.green, entry.blue);
@@ -296,26 +229,3 @@ impl super::assets_common::AssetHandler for PALHandler {
         });
     }
 }
-
-/*
-typedef struct {
-    byte Red;
-    byte Green;
-    byte Blue;
-} RGBTriplet;
-
-typedef struct {
-    int16 magic;                // Always 01 00
-    local uint8 sizeCheck;
-    sizeCheck = ReadByte();
-    if (sizeCheck <= 0) {
-        int16 numColours;
-        RGBTriplet RGB[numColours];
-    }
-    else {
-        uint8 numColours;
-        uint8 unknown; // Usually either 128 or 256, not sure what significance this has
-        RGBTriplet RGB[numColours];
-        }
-} PALData;
-*/
