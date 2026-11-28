@@ -10,12 +10,14 @@ mod file_handlers {
 
 mod asset_handlers {
     pub mod assets_common;
+    pub mod bmp;
     pub mod default;
     pub mod img;
     pub mod pal;
     pub mod rda;
     pub mod riff;
     pub mod sfxstr;
+    pub mod tex;
 }
 
 mod gui_common;
