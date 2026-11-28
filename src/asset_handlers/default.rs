@@ -9,7 +9,6 @@ impl DefaultHandler {
 }
 
 impl super::assets_common::AssetHandler for DefaultHandler {
-    fn update(&mut self, _ctx: &egui::Context) {}
     fn display_right_panel(&mut self, _ui: &mut egui::Ui) {}
     fn display_centre_panel(&mut self, _ui: &mut egui::Ui) {}
 }
