@@ -14,6 +14,8 @@ pub struct MetadataChunk {
 
 pub struct RIFFHandler {
     asset_size: usize,
+    export_data: Option<std::sync::Arc<[u8]>>,
+    export_dialog: egui_file_dialog::FileDialog,
     file: std::rc::Rc<std::cell::RefCell<crate::PsyFile>>,
     offset: usize,
     sink: Option<rodio::Player>,
@@ -36,8 +38,6 @@ pub struct RIFFHandler {
     waveform_points: Vec<egui_plot::PlotPoint>,
     metadata_chunks: Vec<MetadataChunk>,
     audio_cache: Option<std::sync::Arc<[u8]>>,
-    // Samples
-    // LIST Medtadata
 }
 
 impl RIFFHandler {
@@ -131,8 +131,18 @@ impl RIFFHandler {
 
         drop(file_ref);
 
+        let export_dialog = egui_file_dialog::FileDialog::new()
+            .allow_path_edit_to_save_file_without_extension(true)
+            .as_modal(true)
+            .default_pos(egui::Pos2::new(10.0, 10.0))
+            .title("Export as Wave Audio (*.wav)")
+            .allow_file_overwrite(true)
+            .default_file_name("Untitled.wav");
+
         Self {
             asset_size,
+            export_data: None,
+            export_dialog,
             file,
             offset,
             sink: None,
@@ -268,6 +278,11 @@ impl RIFFHandler {
         data
     }
 
+    fn export_riff_as_wav(&mut self) {
+        self.export_data = Some(self.riff_audio_data());
+        self.export_dialog.save_file();
+    }
+
     fn play_riff(&mut self) {
         let cursor = std::io::Cursor::new(self.riff_audio_data());
 
@@ -289,10 +304,30 @@ impl RIFFHandler {
 }
 
 impl super::assets_common::AssetHandler for RIFFHandler {
-    fn update(&mut self, _ctx: &egui::Context) {
-        if self.sink.as_ref().is_some_and(|player| player.empty()) {
+    fn update(&mut self, ctx: &egui::Context) -> bool {
+        self.export_dialog.update(ctx);
+        if let Some(path) = self.export_dialog.take_picked() {
+            if let Some(data) = &self.export_data {
+                match std::fs::File::create(&path) {
+                    Ok(mut output) => {
+                        if let Err(error) = std::io::Write::write_all(&mut output, data) {
+                            eprintln!("Failed to write {:?}: {}", path, error);
+                        }
+                    }
+
+                    Err(error) => {
+                        eprintln!("Failed to create {:?}: {}", path, error);
+                    }
+                }
+            } else {
+                eprintln!("No RIFF WAV data is available to export.");
+            }
+            self.export_data = None;
+        }
+        if self.export_data.is_none() && self.sink.as_ref().is_some_and(|player| player.empty()) {
             self.audio_cache = None;
         }
+        false
     }
     fn display_right_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("RIFF Audio Asset");
@@ -302,12 +337,12 @@ impl super::assets_common::AssetHandler for RIFFHandler {
     fn display_centre_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(5.0);
         ui.horizontal(|ui| {
-            egui::Grid::new("riff_header_data_grid")
+            egui::Grid::new("riff_data_grid")
                 .num_columns(2)
                 .striped(true)
                 .min_col_width(150.0)
                 .show(ui, |ui| {
-                    ui.strong("RIFF Header Data");
+                    ui.strong("RIFF Asset Data");
                     ui.end_row();
 
                     ui.label("RIFF Chunk ID");
@@ -450,6 +485,13 @@ impl super::assets_common::AssetHandler for RIFFHandler {
                 if let Some(player) = &self.sink {
                     player.stop();
                 }
+            };
+            if ui
+                .add_sized([100.0, 40.0], egui::Button::new("Export as .wav"))
+                .on_hover_text("Exports the RIFF audio asset as a WAV file.")
+                .clicked()
+            {
+                self.export_riff_as_wav();
             };
         });
     }
