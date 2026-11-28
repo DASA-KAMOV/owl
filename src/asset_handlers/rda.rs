@@ -47,7 +47,6 @@ impl RDAHandler {
 }
 
 impl super::assets_common::AssetHandler for RDAHandler {
-    fn update(&mut self, _ctx: &egui::Context) {}
 
     fn display_right_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("RDA Asset");
@@ -58,12 +57,12 @@ impl super::assets_common::AssetHandler for RDAHandler {
 
     fn display_centre_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(5.0);
-        egui::Grid::new("rda_header_data_grid")
+        egui::Grid::new("rda_data_grid")
             .num_columns(2)
             .striped(true)
             .min_col_width(150.0)
             .show(ui, |ui| {
-                ui.strong("RDA Header Data");
+                ui.strong("RDA Asset Data");
                 ui.end_row();
 
                 ui.label("Magic");
