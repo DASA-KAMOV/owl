@@ -175,7 +175,7 @@ impl SFXSTRHandler {
 }
 
 impl super::assets_common::AssetHandler for SFXSTRHandler {
-    fn update(&mut self, ctx: &egui::Context) {
+    fn update(&mut self, ctx: &egui::Context) -> bool {
         self.export_dialog.update(ctx);
         if let Some(path) = self.export_dialog.take_picked() {
             if let Some(data) = &self.export_data {
@@ -198,6 +198,7 @@ impl super::assets_common::AssetHandler for SFXSTRHandler {
         if self.export_data.is_none() && self.sink.as_ref().is_none_or(|player| player.empty()) {
             self.wav_cache = None;
         }
+        false
     }
 
     fn display_right_panel(&mut self, ui: &mut egui::Ui) {
@@ -207,12 +208,12 @@ impl super::assets_common::AssetHandler for SFXSTRHandler {
     fn display_centre_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(5.0);
 
-        egui::Grid::new("sfxstr_header_data_grid")
+        egui::Grid::new("sfxstr_data_grid")
             .num_columns(2)
             .striped(true)
             .min_col_width(150.0)
             .show(ui, |ui| {
-                ui.strong("SFXSTR Header Data");
+                ui.strong("SFXSTR Asset Data");
                 ui.end_row();
 
                 ui.label("Magic");
