@@ -12,7 +12,6 @@ pub struct IMGHandler {
 }
 
 impl super::assets_common::AssetHandler for IMGHandler {
-    fn update(&mut self, _ctx: &egui::Context) {}
     fn display_right_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("IMG Asset");
@@ -119,30 +118,30 @@ impl IMGHandler {
         height: usize,
     ) -> egui::ColorImage {
         let num_pixels = width * height;
-        let mut rgba_buffer = vec![0u8; num_pixels * 4];
+        let mut pixels = vec![egui::Color32::TRANSPARENT; num_pixels];
 
         asset_data
-            .par_chunks(2)
-            .zip(rgba_buffer.par_chunks_mut(4))
+            .par_chunks_exact(2)
+            .zip(pixels.par_iter_mut())
             .for_each(|(src, dst)| {
                 let word = u16::from_le_bytes(src[0..2].try_into().unwrap());
+
+                if word & 0x8000 != 0 {
+                    *dst = egui::Color32::TRANSPARENT;
+                    return;
+                }
 
                 let r5 = (word & 0x1F) as u8;
                 let g5 = ((word >> 5) & 0x1F) as u8;
                 let b5 = ((word >> 10) & 0x1F) as u8;
-                let a1 = ((word >> 15) & 0x01) as u8;
 
                 let r8 = (r5 << 3) | (r5 >> 2);
                 let g8 = (g5 << 3) | (g5 >> 2);
                 let b8 = (b5 << 3) | (b5 >> 2);
-                let a8 = ((!a1) & 1) * 255;
 
-                dst[0] = r8;
-                dst[1] = g8;
-                dst[2] = b8;
-                dst[3] = a8;
+                *dst = egui::Color32::from_rgb(r8, g8, b8);
             });
 
-        egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba_buffer)
+        egui::ColorImage::new([width, height], pixels)
     }
 }
