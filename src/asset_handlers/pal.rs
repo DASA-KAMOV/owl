@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use egui::ColorImage;
-
 #[derive(Clone, Copy)]
 struct PaletteEntry {
     offset: usize,
@@ -83,7 +81,7 @@ impl PALHandler {
         self.texture_handle = None;
     }
 
-    fn palette_to_color_image(&self) -> ColorImage {
+    fn palette_to_color_image(&self) -> egui::ColorImage {
         if self.palette.is_empty() {
             return crate::asset_handlers::assets_common::create_checkerboard_texture(32, 32, 6);
         }
@@ -101,7 +99,7 @@ impl PALHandler {
             }
         }
 
-        ColorImage::new([width, swatch_size], pixels)
+        egui::ColorImage::new([width, swatch_size], pixels)
     }
 
     fn ensure_texture(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
@@ -128,7 +126,7 @@ impl super::assets_common::AssetHandler for PALHandler {
     fn display_right_panel(&mut self, ui: &mut egui::Ui) {
         ui.separator();
         ui.heading("PAL Asset");
-        ui.label("Palette assets define an ordered list of RGB colours. Owl displays the palette as a horizontal strip of swatches and lets each entry be edited in-place.");
+        ui.label("Palette assets define an ordered list of RGB colours.\n\nOwl displays the palette as a horizontal strip of swatches and lets each entry be edited in-place.");
     }
 
     fn display_centre_panel(&mut self, ui: &mut egui::Ui) {
