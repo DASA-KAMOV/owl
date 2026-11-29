@@ -32,6 +32,7 @@ impl crate::PsyFileHandler for RDTHandler {
                             eprintln!("Failed to write {:?}: {}", path, error);
                         }
                     }
+
                     Err(error) => {
                         eprintln!("Failed to create {:?}: {}", path, error);
                     }
@@ -200,7 +201,7 @@ impl crate::PsyFileHandler for RDTHandler {
             asset_handler.display_right_panel(ui);
             if self.selected_asset.is_some_and(|id| id < self.assets.len()) {
                 ui.separator();
-                ui.heading("Export Raw Asset");
+                ui.heading("Export Asset");
                 ui.add_space(5.0);
                 if ui
                     .add_sized(
@@ -324,7 +325,6 @@ impl crate::PsyFileHandler for RDTHandler {
                                 ui.label((i + 1).to_string());
 
                                 let start = crate::asset_handlers::assets_common::ASSET_HEADER_SIZE
-                                    + header.asset_size
                                     + (i * 4);
                                 let end = start + 4;
 
@@ -359,6 +359,35 @@ impl RDTHandler {
         Some(u32::from_le_bytes(
             data.get(asset.asset_offset..end)?.try_into().ok()?,
         ))
+    }
+
+    fn asset_extra_data<'a>(
+        data: &'a [u8],
+        asset: &crate::asset_handlers::assets_common::AssetHeader,
+    ) -> Option<&'a [u8]> {
+        let start = asset
+            .asset_offset
+            .checked_add(crate::asset_handlers::assets_common::ASSET_HEADER_SIZE)?;
+        let end = start.checked_add(asset.asset_extra_data_size)?;
+        data.get(start..end)
+    }
+
+    fn asset_payload_offset(
+        asset: &crate::asset_handlers::assets_common::AssetHeader,
+    ) -> Option<usize> {
+        asset
+            .asset_offset
+            .checked_add(crate::asset_handlers::assets_common::ASSET_HEADER_SIZE)?
+            .checked_add(asset.asset_extra_data_size)
+    }
+
+    fn asset_payload<'a>(
+        data: &'a [u8],
+        asset: &crate::asset_handlers::assets_common::AssetHeader,
+    ) -> Option<&'a [u8]> {
+        let start = Self::asset_payload_offset(asset)?;
+        let end = start.checked_add(asset.asset_size)?;
+        data.get(start..end)
     }
 
     pub fn new(file: std::rc::Rc<std::cell::RefCell<crate::PsyFile>>) -> Self {
@@ -460,24 +489,19 @@ impl RDTHandler {
                     i16::from_le_bytes([data[asset_offset + 14], data[asset_offset + 15]]);
                 let mut asset_type =
                     crate::asset_handlers::assets_common::AssetType::from_i16(asset_class_id);
+                let payload_offset = asset_offset
+                    + crate::asset_handlers::assets_common::ASSET_HEADER_SIZE
+                    + extra_size;
 
                 if asset_type == crate::asset_handlers::assets_common::AssetType::Audio
                     && asset_size > 4
-                    && &data[asset_offset + crate::asset_handlers::assets_common::ASSET_HEADER_SIZE
-                        ..asset_offset
-                            + crate::asset_handlers::assets_common::ASSET_HEADER_SIZE
-                            + 4]
-                        == b"RIFF"
+                    && &data[payload_offset..payload_offset + 4] == b"RIFF"
                 {
                     asset_type = crate::asset_handlers::assets_common::AssetType::Riff;
                 }
                 if asset_type == crate::asset_handlers::assets_common::AssetType::Audio
                     && asset_size > 6
-                    && &data[asset_offset + crate::asset_handlers::assets_common::ASSET_HEADER_SIZE
-                        ..asset_offset
-                            + crate::asset_handlers::assets_common::ASSET_HEADER_SIZE
-                            + 6]
-                        == b"SFXSTR"
+                    && &data[payload_offset..payload_offset + 6] == b"SFXSTR"
                 {
                     asset_type = crate::asset_handlers::assets_common::AssetType::Sfxstr;
                 }
@@ -502,15 +526,13 @@ impl RDTHandler {
         assets: &[crate::asset_handlers::assets_common::AssetHeader],
     ) -> Vec<Vec<u32>> {
         const RDA_HEADER_SIZE: usize = 16;
-        use crate::asset_handlers::assets_common::{AssetType, ASSET_HEADER_SIZE};
+        use crate::asset_handlers::assets_common::AssetType;
 
         assets
             .iter()
             .filter(|asset| asset.asset_type == AssetType::Rda)
             .filter_map(|asset| {
-                let payload_start = asset.asset_offset.checked_add(ASSET_HEADER_SIZE)?;
-                let payload_end = payload_start.checked_add(asset.asset_size)?;
-                let payload = data.get(payload_start..payload_end)?;
+                let payload = Self::asset_payload(data, asset)?;
                 if payload.len() < RDA_HEADER_SIZE || &payload[..4] != b"RDA2" {
                     return None;
                 }
@@ -540,35 +562,25 @@ impl RDTHandler {
         Option<&crate::asset_handlers::assets_common::AssetHeader>,
         Option<&crate::asset_handlers::assets_common::AssetHeader>,
     ) {
-        use crate::asset_handlers::assets_common::ASSET_HEADER_SIZE;
-
         let (slots, descriptor_reference) = {
             let file = self.file.borrow();
             let descriptor_reference = Self::asset_reference(&file.buffer, descriptor);
-            let payload_start = descriptor.asset_offset.checked_add(ASSET_HEADER_SIZE);
-            let payload_end =
-                payload_start.and_then(|start| start.checked_add(descriptor.asset_size));
-            let extra_end =
-                payload_end.and_then(|end| end.checked_add(descriptor.asset_extra_data_size));
 
             // The extra data lists payload offsets of 16-bit RDA slot values.
-            let slots = match (payload_start, payload_end, extra_end) {
-                (Some(start), Some(end), Some(extra_end)) => {
-                    match (file.buffer.get(start..end), file.buffer.get(end..extra_end)) {
-                        (Some(payload), Some(extra_data)) => extra_data
-                            .chunks_exact(4)
-                            .filter_map(|entry| {
-                                let offset =
-                                    u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]])
-                                        as usize;
-                                let end = offset.checked_add(2)?;
-                                let slot = payload.get(offset..end)?;
-                                Some(u16::from_le_bytes([slot[0], slot[1]]) as usize)
-                            })
-                            .collect(),
-                        _ => Vec::new(),
-                    }
-                }
+            let slots = match (
+                Self::asset_payload(&file.buffer, descriptor),
+                Self::asset_extra_data(&file.buffer, descriptor),
+            ) {
+                (Some(payload), Some(extra_data)) => extra_data
+                    .chunks_exact(4)
+                    .filter_map(|entry| {
+                        let offset =
+                            u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]) as usize;
+                        let end = offset.checked_add(2)?;
+                        let slot = payload.get(offset..end)?;
+                        Some(u16::from_le_bytes([slot[0], slot[1]]) as usize)
+                    })
+                    .collect(),
                 _ => Vec::new(),
             };
             (slots, descriptor_reference)
@@ -593,6 +605,130 @@ impl RDTHandler {
         }
 
         (None, None)
+    }
+
+    fn resolve_tex_references(
+        &self,
+        descriptor: &crate::asset_handlers::assets_common::AssetHeader,
+    ) -> Option<(
+        &crate::asset_handlers::assets_common::AssetHeader,
+        &crate::asset_handlers::assets_common::AssetHeader,
+    )> {
+        let file = self.file.borrow();
+        let payload = Self::asset_payload(&file.buffer, descriptor)?;
+        let reference_at = |offset| {
+            let bytes = payload.get(offset..offset + 4)?;
+            Some(u32::from_le_bytes(bytes.try_into().ok()?))
+        };
+        let references = [reference_at(8)?, reference_at(12)?];
+        Self::texture_assets_from_references(&self.assets, references)
+    }
+
+    fn texture_plane_matches_descriptor(
+        data: &[u8],
+        descriptor: &crate::asset_handlers::assets_common::AssetHeader,
+        plane: &crate::asset_handlers::assets_common::AssetHeader,
+    ) -> bool {
+        let Some(plane_header) = Self::asset_payload(data, plane)
+            .and_then(crate::asset_handlers::assets_common::parse_plane_header)
+        else {
+            return false;
+        };
+        if plane_header.magic != 1 {
+            return false;
+        }
+
+        let Some(extra_data) = Self::asset_extra_data(data, descriptor) else {
+            return true;
+        };
+        let Some(dimensions) = extra_data.get(..4) else {
+            return true;
+        };
+        let width = u16::from_le_bytes([dimensions[0], dimensions[1]]);
+        let height = u16::from_le_bytes([dimensions[2], dimensions[3]]);
+        width == 0 || height == 0 || (plane_header.width == width && plane_header.height == height)
+    }
+
+    fn texture_assets_for_preview<'a>(
+        &'a self,
+        asset: &'a crate::asset_handlers::assets_common::AssetHeader,
+    ) -> (
+        Option<&'a crate::asset_handlers::assets_common::AssetHeader>,
+        Option<&'a crate::asset_handlers::assets_common::AssetHeader>,
+    ) {
+        // ATX texture groups carry their palette and plane alongside the TEX descriptor.
+        if let Some((plane, palette)) = Self::adjacent_texture_assets(&self.assets, asset) {
+            let file = self.file.borrow();
+            if Self::texture_plane_matches_descriptor(&file.buffer, asset, plane) {
+                return (Some(plane), Some(palette));
+            }
+        }
+
+        if let Some((plane, palette)) = self.resolve_tex_references(asset) {
+            let file = self.file.borrow();
+            if Self::texture_plane_matches_descriptor(&file.buffer, asset, plane) {
+                return (Some(plane), Some(palette));
+            }
+        }
+
+        let resolved_assets = self.resolve_texture_assets(asset);
+        if let Some(plane) = resolved_assets.0 {
+            let file = self.file.borrow();
+            if Self::texture_plane_matches_descriptor(&file.buffer, asset, plane) {
+                return resolved_assets;
+            }
+        }
+
+        (None, None)
+    }
+
+    fn adjacent_texture_assets<'a>(
+        assets: &'a [crate::asset_handlers::assets_common::AssetHeader],
+        descriptor: &crate::asset_handlers::assets_common::AssetHeader,
+    ) -> Option<(
+        &'a crate::asset_handlers::assets_common::AssetHeader,
+        &'a crate::asset_handlers::assets_common::AssetHeader,
+    )> {
+        use crate::asset_handlers::assets_common::AssetType;
+
+        let index = assets
+            .iter()
+            .position(|candidate| candidate.asset_offset == descriptor.asset_offset)?;
+        let palette = assets.get(index.checked_add(1)?)?;
+        let plane = assets.get(index.checked_add(2)?)?;
+        (palette.asset_type == AssetType::Pal && plane.asset_type == AssetType::Bmp)
+            .then_some((plane, palette))
+    }
+
+    fn texture_assets_from_references<'a>(
+        assets: &'a [crate::asset_handlers::assets_common::AssetHeader],
+        references: [u32; 2],
+    ) -> Option<(
+        &'a crate::asset_handlers::assets_common::AssetHeader,
+        &'a crate::asset_handlers::assets_common::AssetHeader,
+    )> {
+        use crate::asset_handlers::assets_common::AssetType;
+
+        let (mut plane, mut palette) = (None, None);
+        for reference in references {
+            let Some(asset) = assets.get(reference as usize) else {
+                continue;
+            };
+            match asset.asset_type {
+                AssetType::Bmp if plane.is_none() => plane = Some(asset),
+                AssetType::Pal if palette.is_none() => palette = Some(asset),
+                AssetType::Tex => {
+                    if let Some((referenced_plane, referenced_palette)) =
+                        Self::adjacent_texture_assets(assets, asset)
+                    {
+                        plane.get_or_insert(referenced_plane);
+                        palette.get_or_insert(referenced_palette);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some((plane?, palette?))
     }
 
     fn resolve_texture_assets_from_slots<'a>(
@@ -632,19 +768,14 @@ impl RDTHandler {
     #[inline(always)]
     pub fn get_asset_data(&self, include_header: bool) -> Option<std::cell::RefMut<'_, [u8]>> {
         let header = self.assets.get(self.selected_asset?)?;
-        let payload_start =
-            header.asset_offset + crate::asset_handlers::assets_common::ASSET_HEADER_SIZE;
+        let payload_start = Self::asset_payload_offset(header)?;
         let payload_end = payload_start + header.asset_size;
         let start = if include_header {
             header.asset_offset
         } else {
             payload_start
         };
-        let end = if include_header {
-            payload_end + header.asset_extra_data_size
-        } else {
-            payload_end
-        };
+        let end = payload_end;
 
         let file_ref = self.file.borrow_mut();
         Some(std::cell::RefMut::map(file_ref, |f| {
@@ -661,11 +792,60 @@ impl RDTHandler {
         &self,
         asset: &crate::asset_handlers::assets_common::AssetHeader,
     ) -> Box<dyn crate::asset_handlers::assets_common::AssetHandler> {
-        use crate::asset_handlers::assets_common::{AssetType, ASSET_HEADER_SIZE};
+        use crate::asset_handlers::assets_common::AssetType;
 
-        let base_offset = asset.asset_offset + ASSET_HEADER_SIZE;
+        let base_offset =
+            Self::asset_payload_offset(asset).expect("parsed asset payload range is valid");
 
         match asset.asset_type {
+            AssetType::Atx => {
+                let frame_indices = {
+                    let file = self.file.borrow();
+                    Self::asset_extra_data(&file.buffer, asset)
+                        .map(|extra_data| {
+                            crate::asset_handlers::atx::AtxHandler::referenced_asset_indices(
+                                extra_data,
+                                self.assets.len(),
+                            )
+                        })
+                        .unwrap_or_default()
+                };
+                let mut frames = Vec::new();
+
+                for index in frame_indices {
+                    let Some(frame_asset) = self.assets.get(index) else {
+                        continue;
+                    };
+                    if frame_asset.asset_type != AssetType::Tex {
+                        continue;
+                    }
+
+                    let (plane_asset, palette_asset) = self.texture_assets_for_preview(frame_asset);
+                    let asset_data =
+                        |candidate: Option<&crate::asset_handlers::assets_common::AssetHeader>| {
+                            candidate.map(|candidate| {
+                                (
+                                    Self::asset_payload_offset(candidate)
+                                        .expect("parsed asset payload range is valid"),
+                                    candidate.asset_size,
+                                )
+                            })
+                        };
+
+                    let file = self.file.borrow();
+                    let texture = crate::asset_handlers::tex::TexHandler::new(
+                        &file.buffer,
+                        asset_data(plane_asset),
+                        asset_data(palette_asset),
+                    );
+                    if let Some(image) = texture.decoded_color_image() {
+                        frames.push((index, image));
+                    }
+                }
+
+                Box::new(crate::asset_handlers::atx::AtxHandler::new(frames))
+            }
+
             AssetType::Bmp => {
                 let file = self.file.borrow();
                 Box::new(crate::asset_handlers::bmp::BmpHandler::new(
@@ -704,25 +884,14 @@ impl RDTHandler {
             )),
 
             AssetType::Tex => {
-                let resolved_assets = self.resolve_texture_assets(asset);
-                let (plane_asset, palette_asset) = if resolved_assets.0.is_some() {
-                    resolved_assets
-                } else {
-                    let palette_asset = self
-                        .assets
-                        .iter()
-                        .position(|candidate| candidate.asset_offset == asset.asset_offset)
-                        .and_then(|index| index.checked_sub(1))
-                        .and_then(|index| self.assets.get(index))
-                        .filter(|candidate| candidate.asset_type == AssetType::Pal);
-                    (Some(asset), palette_asset)
-                };
+                let (plane_asset, palette_asset) = self.texture_assets_for_preview(asset);
 
                 let asset_data =
                     |candidate: Option<&crate::asset_handlers::assets_common::AssetHeader>| {
                         candidate.map(|candidate| {
                             (
-                                candidate.asset_offset + ASSET_HEADER_SIZE,
+                                Self::asset_payload_offset(candidate)
+                                    .expect("parsed asset payload range is valid"),
                                 candidate.asset_size,
                             )
                         })
