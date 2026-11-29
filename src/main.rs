@@ -10,6 +10,7 @@ mod file_handlers {
 
 mod asset_handlers {
     pub mod assets_common;
+    pub mod atx;
     pub mod bmp;
     pub mod default;
     pub mod img;
@@ -255,7 +256,7 @@ impl Owl {
                                 row.col(|ui| {
                                     let label_text = format!("Silver {}", gui_common::ICON_INFO);
                                     ui.label(gui_common::silver(&label_text))
-                                    .on_hover_text(format!("{} Some resources cannot be fully viewed\n{} Limited Editing/Writing Data\n{} Extract Data", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_HALF_CIRCLE, gui_common::ICON_CHECK));
+                                    .on_hover_text(format!("{} Some Assets cannot be fully viewed\n{} Limited Editing/Writing Data\n{} Extract Raw Assets", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_HALF_CIRCLE, gui_common::ICON_CHECK));
                                 });
                             });
                             body.row(18.0, |mut row| {
@@ -266,7 +267,7 @@ impl Owl {
                                 row.col(|ui| {
                                     let label_text = format!("Bronze {}", gui_common::ICON_INFO);
                                     ui.label(gui_common::bronze(&label_text))
-                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Data", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
+                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Raw Assets", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
                                 });
                             });
                             body.row(18.0, |mut row| {
@@ -277,7 +278,7 @@ impl Owl {
                                 row.col(|ui| {
                                     let label_text = format!("Bronze {}", gui_common::ICON_INFO);
                                     ui.label(gui_common::bronze(&label_text))
-                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Data", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
+                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Raw Assets", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
                                 });
                             });
                             body.row(18.0, |mut row| {
@@ -288,7 +289,7 @@ impl Owl {
                                 row.col(|ui| {
                                     let label_text = format!("Bronze {}", gui_common::ICON_INFO);
                                     ui.label(gui_common::bronze(&label_text))
-                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Data", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
+                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Raw Assets", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
                                 });
                             });
                             body.row(18.0, |mut row| {
@@ -299,7 +300,7 @@ impl Owl {
                                 row.col(|ui| {
                                     let label_text = format!("Bronze {}", gui_common::ICON_INFO);
                                     ui.label(gui_common::bronze(&label_text))
-                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Data", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
+                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Raw Assets", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
                                 });
                             });
                             body.row(18.0, |mut row| {
@@ -310,7 +311,7 @@ impl Owl {
                                 row.col(|ui| {
                                     let label_text = format!("Bronze {}", gui_common::ICON_INFO);
                                     ui.label(gui_common::bronze(&label_text))
-                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Data", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
+                                    .on_hover_text(format!("{} Most resources cannot be fully viewed\n{} Edit/Write Data\n{} Extract Raw Assets", gui_common::ICON_HALF_CIRCLE, gui_common::ICON_X, gui_common::ICON_CHECK));
                                 });
                             });
                         });
