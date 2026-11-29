@@ -11,11 +11,12 @@ pub struct TexHandler {
     pub plane_header: Option<super::assets_common::PlaneHeader>,
     plane: Option<(usize, usize)>,
     palette: Option<(usize, usize)>,
-    texture_handle: Option<(u16, egui::TextureHandle)>,
+    texture_handle: Option<(u16, bool, egui::TextureHandle)>,
     export_data: Option<Vec<u8>>,
     export_dialog: egui_file_dialog::FileDialog,
     scale: f32,
     rotation: u16,
+    flip_horizontal: bool,
 }
 
 impl TexHandler {
@@ -71,6 +72,7 @@ impl TexHandler {
             export_dialog,
             scale: 1.0,
             rotation: 0,
+            flip_horizontal: false,
         }
     }
 
@@ -153,6 +155,21 @@ impl TexHandler {
         })
     }
 
+    pub(crate) fn decoded_color_image(&self) -> Option<egui::ColorImage> {
+        let texture = self.texture.as_ref()?;
+        let pixels = texture
+            .rgba
+            .chunks_exact(4)
+            .map(|pixel| {
+                egui::Color32::from_rgba_unmultiplied(pixel[0], pixel[1], pixel[2], pixel[3])
+            })
+            .collect();
+        Some(egui::ColorImage::new(
+            [texture.width, texture.height],
+            pixels,
+        ))
+    }
+
     fn decode_palette(data: &[u8]) -> Option<Vec<[u8; 4]>> {
         for (relative, magic) in data.windows(2).enumerate() {
             if magic != [1, 0] {
@@ -190,7 +207,11 @@ impl TexHandler {
         None
     }
 
-    fn encode_tga(texture: &PlaneData) -> Result<Vec<u8>, &'static str> {
+    fn encode_tga(
+        texture: &PlaneData,
+        rotation: u16,
+        flip_horizontal: bool,
+    ) -> Result<Vec<u8>, &'static str> {
         if texture.width == 0
             || texture.height == 0
             || texture.width > u16::MAX as usize
@@ -208,19 +229,71 @@ impl TexHandler {
             return Err("Texture pixel data does not match its dimensions.");
         }
 
+        let rotation = rotation % 4;
+        let (width, height) = Self::rotated_dimensions(texture.width, texture.height, rotation);
+        let tga_size = 18usize
+            .checked_add(pixel_data_size)
+            .ok_or("Texture data size overflowed.")?;
         let mut tga = Vec::new();
-        tga.try_reserve_exact(18 + pixel_data_size)
+        tga.try_reserve_exact(tga_size)
             .map_err(|_| "Unable to allocate TGA data.")?;
         tga.extend_from_slice(&[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        tga.extend_from_slice(&(texture.width as u16).to_le_bytes());
-        tga.extend_from_slice(&(texture.height as u16).to_le_bytes());
+        tga.extend_from_slice(&(width as u16).to_le_bytes());
+        tga.extend_from_slice(&(height as u16).to_le_bytes());
         tga.extend_from_slice(&[32, 0x28]);
+        tga.resize(tga_size, 0);
 
-        for pixel in texture.rgba.chunks_exact(4) {
-            tga.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        for y in 0..texture.height {
+            for x in 0..texture.width {
+                let (rotated_x, rotated_y) = Self::transformed_position(
+                    x,
+                    y,
+                    texture.width,
+                    texture.height,
+                    rotation,
+                    flip_horizontal,
+                );
+                let source = (y * texture.width + x) * 4;
+                let destination = 18 + (rotated_y * width + rotated_x) * 4;
+                tga[destination..destination + 4].copy_from_slice(&[
+                    texture.rgba[source + 2],
+                    texture.rgba[source + 1],
+                    texture.rgba[source],
+                    texture.rgba[source + 3],
+                ]);
+            }
         }
 
         Ok(tga)
+    }
+
+    fn rotated_dimensions(width: usize, height: usize, rotation: u16) -> (usize, usize) {
+        if rotation % 2 == 0 {
+            (width, height)
+        } else {
+            (height, width)
+        }
+    }
+
+    fn transformed_position(
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        rotation: u16,
+        flip_horizontal: bool,
+    ) -> (usize, usize) {
+        let (rotated_width, _) = Self::rotated_dimensions(width, height, rotation);
+        let (mut rotated_x, rotated_y) = match rotation % 4 {
+            1 => (height - 1 - y, x),
+            2 => (width - 1 - x, height - 1 - y),
+            3 => (y, width - 1 - x),
+            _ => (x, y),
+        };
+        if flip_horizontal {
+            rotated_x = rotated_width - 1 - rotated_x;
+        }
+        (rotated_x, rotated_y)
     }
 
     fn export_texture_as_tga(&mut self) {
@@ -229,7 +302,7 @@ impl TexHandler {
             return;
         };
 
-        match Self::encode_tga(texture) {
+        match Self::encode_tga(texture, self.rotation, self.flip_horizontal) {
             Ok(data) => {
                 self.export_data = Some(data);
                 self.export_dialog.save_file();
@@ -238,25 +311,29 @@ impl TexHandler {
         }
     }
 
-    fn set_rotation(texture: &PlaneData, rotation: u16) -> Option<egui::ColorImage> {
-        let (rotated_width, rotated_height) = if rotation % 2 == 0 {
-            (texture.width, texture.height)
-        } else {
-            (texture.height, texture.width)
-        };
-        let pixel_count = rotated_width * rotated_height;
+    fn set_transform(
+        texture: &PlaneData,
+        rotation: u16,
+        flip_horizontal: bool,
+    ) -> Option<egui::ColorImage> {
+        let rotation = rotation % 4;
+        let (rotated_width, rotated_height) =
+            Self::rotated_dimensions(texture.width, texture.height, rotation);
+        let pixel_count = rotated_width.checked_mul(rotated_height)?;
         let mut pixels = Vec::new();
         pixels.try_reserve_exact(pixel_count).ok()?;
         pixels.resize(pixel_count, egui::Color32::TRANSPARENT);
 
         for y in 0..texture.height {
             for x in 0..texture.width {
-                let (rotated_x, rotated_y) = match rotation {
-                    1 => (texture.height - 1 - y, x),
-                    2 => (texture.width - 1 - x, texture.height - 1 - y),
-                    3 => (y, texture.width - 1 - x),
-                    _ => (x, y),
-                };
+                let (rotated_x, rotated_y) = Self::transformed_position(
+                    x,
+                    y,
+                    texture.width,
+                    texture.height,
+                    rotation,
+                    flip_horizontal,
+                );
                 let source = (y * texture.width + x) * 4;
                 let destination = rotated_y * rotated_width + rotated_x;
                 pixels[destination] = egui::Color32::from_rgba_unmultiplied(
@@ -283,26 +360,31 @@ impl TexHandler {
         if self
             .texture_handle
             .as_ref()
-            .map_or(true, |(rotation, _)| *rotation != self.rotation)
+            .map_or(true, |(rotation, flip_horizontal, _)| {
+                *rotation != self.rotation || *flip_horizontal != self.flip_horizontal
+            })
         {
-            let Some(image) = Self::set_rotation(texture, self.rotation) else {
+            let Some(image) = Self::set_transform(texture, self.rotation, self.flip_horizontal)
+            else {
                 ui.label("Unable to process texture.");
                 return;
             };
             let cache_key = format!(
-                "tex_cached_{}_{}_rotation_{}",
+                "tex_cached_{}_{}_transform_{}_{}",
                 self.plane.map_or(usize::MAX, |(offset, _)| offset),
                 self.palette.map_or(usize::MAX, |(offset, _)| offset),
-                self.rotation
+                self.rotation,
+                self.flip_horizontal
             );
             self.texture_handle = Some((
                 self.rotation,
+                self.flip_horizontal,
                 ui.ctx()
                     .load_texture(cache_key, image, egui::TextureOptions::NEAREST),
             ));
         }
 
-        let Some((_, handle)) = self.texture_handle.as_ref() else {
+        let Some((_, _, handle)) = self.texture_handle.as_ref() else {
             ui.label("Unable to set texture handle.");
             return;
         };
@@ -338,6 +420,13 @@ impl TexHandler {
             }
             ui.separator();
             if ui
+                .selectable_label(self.flip_horizontal, "Flip H")
+                .clicked()
+            {
+                self.flip_horizontal = !self.flip_horizontal;
+            }
+            ui.separator();
+            if ui
                 .add_sized([80.0, 20.0], egui::Button::new("Export as .tga"))
                 .on_hover_text("Exports the texture as a Targa image (.tga).")
                 .clicked()
@@ -359,6 +448,7 @@ impl super::assets_common::AssetHandler for TexHandler {
                             eprintln!("Failed to write {:?}: {}", path, error);
                         }
                     }
+
                     Err(error) => {
                         eprintln!("Failed to create {:?}: {}", path, error);
                     }
